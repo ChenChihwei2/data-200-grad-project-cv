@@ -1,0 +1,31 @@
+# Private course data and local configuration
+_shared/
+*.npz
+*.npy
+fa26-student/*
+!fa26-student/grad_proj/
+fa26-student/grad_proj/*
+!fa26-student/grad_proj/data_utils.py
+!fa26-student/grad_proj/feature_utils.py
+config.json
+.env
+.env.*
+*.pem
+*.key
+
+# Local runtime and generated temporary files
+.DS_Store
+.venv/
+venv/
+__pycache__/
+.ipynb_checkpoints/
+*.pyc
+*.log
+*.aux
+*.bbl
+*.blg
+*.out
+*.synctex.gz
+
+# Exploratory image dumps are local; publish only selected paper figures.
+figures/cv_*.png

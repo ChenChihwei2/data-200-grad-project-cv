@@ -1,0 +1,360 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage{cvpr}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage[section]{placeins}
+\usepackage{natbib}
+\setcitestyle{numbers,square,comma}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+\setlength{\emergencystretch}{2em}
+\title{Image Representations for Disaster Classification and Building Damage Assessment}
+\author{Jonathan Chen, Juliana Han, Sam Ma\\University of California, Berkeley}
+\begin{document}
+\maketitle
+
+\section{Abstract}
+
+We investigate how image representations and class imbalance affect classification of post-disaster satellite imagery. Task A distinguishes Midwest flooding from Southern California fire using 400 balanced tiles; Task B predicts four Hurricane Matthew damage levels from 200 imbalanced tiles. Standardized logistic regression provides an interpretable comparison of engineered features, and Task A additionally evaluates learned CNN representations. Task A's reported 74-feature color-plus-LBP logistic model achieves 99.06\% mean cross-validation accuracy and 100\% retrospective held-out accuracy. For Task B, adding three RGB standard deviations to a six-feature baseline raises fixed-setting CV weighted F1 from 0.6089 to 0.6577 and held-out weighted F1 from 0.6031 to 0.6256. Retuning nine features yields the highest CV weighted F1, 0.6642, at C=2; the selected submission uses C=3. Class weighting increases some minority-class recall but reduces overall weighted F1. The findings support complementary feature representations while highlighting unresolved minority-class errors and the limits of repeatedly reused validation data.
+
+
+\section{Introduction}
+
+Post-disaster satellite imagery can support assessment when direct inspection is difficult. Distinguishing disaster types and assessing damage severity are related but different prediction problems: event classification may exploit broad differences in color and terrain, whereas damage levels can overlap in tile-level appearance. Our motivation is to determine how much interpretable image summaries can explain these tasks before relying on more complex learned representations.
+
+Related work provides the context for our representation choices. Gupta et al. introduce xBD for satellite-based building damage assessment in humanitarian and disaster-recovery settings \cite{gupta2019xbd}. We use course-provided imagery rather than reproduce the full xBD benchmark. Ojala et al. develop local binary patterns as texture descriptors \cite{ojala2002lbp}, motivating our comparison of LBP summaries and histograms. LeCun et al. demonstrate convolutional networks that learn image features directly \cite{lecun1998gradient}, motivating our Task A CNN comparison. These works establish relevant methods; our experiments do not claim equivalent benchmark performance.
+
+Our research questions are:
+
+1. How do different combinations of color, spatial, and texture features affect classification performance?
+
+2. How does class imbalance affect overall and minority-class performance?
+
+3. Can class weighting improve minority-class precision, recall, and F1?
+
+For Task A, we ask how color and texture representations compare with CNN features for flood-versus-fire classification. For Task B, we ask how color, edge, and texture summaries combine, whether RGB variability improves a compact baseline, and whether class weighting improves minority-class predictions despite possible losses in weighted F1.
+
+Our contributions are matched comparisons of engineered feature representations; a Task A comparison with learned CNN features; a controlled Task B expansion from six to nine features; and an analysis of class-weighting tradeoffs using both overall and per-class metrics. We use shared splits and folds to make comparisons interpretable and distinguish tuning results from retrospective held-out assessment.
+
+
+\section{Dataset and Preprocessing}
+
+We use course-provided 1024 \(\times\) 1024 RGB satellite tiles: 400 for Task A, equally divided between flooding and fire, and 200 Hurricane Matthew tiles for Task B, labeled with damage levels 0-3. We retain all observations and collect no additional data.
+
+Task A assigns event labels 0 for Midwest flooding and 1 for Southern California fire, with 200 tiles per class. Task B uses the provided four damage labels. We retain all observations and collect no additional data. Predictions operate on whole tiles rather than individual building polygons.
+
+Shared preprocessing starts from RGB images and identifies exact-black background. Invalid pixels are excluded from engineered summaries, with neighborhoods excluded where a filter could respond to a black boundary. Task-specific implementations differ: Task A's logistic features use full-resolution statistics and 2 \(\times\) 2 block histograms with fallback masks for nearly empty tiles; its CNN uses the full RGB image resized to 64 \(\times\) 64. Task B uses valid-pixel-weighted resizing to 32 \(\times\) 32 and contributes zero for empty valid descriptor neighborhoods. The detailed procedures appear in Sections 4.3 and 5.3.
+
+Both tasks use a stratified 80/20 training-validation split (seed 42), with five-fold stratified CV within the training set and identical folds across configurations. Scaling uses only the corresponding training rows. We select regularization and model settings using mean CV accuracy for Task A and weighted F1 for Task B. Cross-validation determines the initial hyperparameter ranking. For Task B, the nine-feature CV winner uses C=2; the final C=3 submission configuration was chosen after inspecting retrospective held-out results. The held-out score therefore is not an independent estimate of final-model performance. These assessments are retrospective because the data informed earlier experiments.
+
+Each scaler is fitted only on the corresponding training data, and image order is preserved for prediction exports. Task B's final C=3 submission choice followed inspection of retrospective validation results, as explicitly discussed in Section 5.5; its holdout is not an untouched final test. The unlabeled test archives are used for prediction only.
+
+
+\section{Task A: Disaster Classification}
+
+
+\subsection{Problem formulation}
+
+Task A is binary tile classification: predict Midwest flooding (0) versus Southern California fire (1). Accuracy is the primary selection metric. The stratified split creates a 320-tile training pool and 80 held-out tiles, with equal class proportions. Five-fold CV within the training pool fits 256 tiles and validates on 64 per fold. These results measure discrimination between the two represented events, not generalization to arbitrary future floods and fires.
+
+
+\subsection{Exploratory data analysis}
+
+Figure~\ref{fig:task-a-eda} reproduces the milestone RGB and LBP comparison using all 400 Task A tiles.
+
+\begin{figure*}[tbp]
+\centering
+\includegraphics[width=1.0\textwidth]{figures/paper_01_task_a_eda.pdf}
+\caption{Milestone EDA comparison for Midwest flooding (blue) and Southern California fire (orange). RGB histograms pool all pixels; uniform LBP profiles average per-tile code proportions. Background pixels are included here, unlike the masked logistic-regression features.}
+\label{fig:task-a-eda}
+\end{figure*}
+
+
+
+EDA shows color and texture differences between flooding and fire, motivating mean blue intensity and uniform LBP code 9 share as simple representations. RGB distributions compare pixel intensities, while LBP profiles summarize the relative frequencies of local brightness patterns. Blacked-out regions motivate masked engineered features. These observations motivate model comparisons; they do not establish that the observed differences are caused by disaster type rather than geography, terrain, or image acquisition.
+
+
+\subsection{Methodology and model architecture}
+
+We compare the EDA-derived mean blue intensity and LBP code 9 share individually and together, followed by richer histogram representations. Code 9 represents nonuniform local brightness patterns.
+
+For logistic features, exact-black pixels are background. Mean blue excludes them, and LBP excludes 3 \(\times\) 3 neighborhoods that overlap them; almost-empty masks fall back to all pixels. The RGB histogram averages 2 \(\times\) 2 blocks, excludes exact-black blocks, and uses four intensity ranges per channel to form 64 joint bins. We transform their proportions using log(p + 0.001). The full LBP histogram adds ten unlogged pattern-code proportions.
+
+All five representations use standardized logistic regression with L2 regularization. We select C for each representation using mean CV accuracy.
+
+We also evaluate CNNs, a widely used approach to image classification that learns spatial features directly from images. We retain the whole RGB image, resize it to 64 \(\times\) 64, and scale intensities to [0, 1]. The optional LBP input uses the original all-pixel code 9 share. Each convolutional block contains a 3 \(\times\) 3 convolution, ReLU, and max pooling. Adaptive pooling and a linear layer produce one binary output, trained using binary cross-entropy with logits.
+
+The engineered representations are mean blue, LBP code 9 share, their combination, a log-transformed 64-bin joint RGB histogram, and that histogram combined with ten LBP proportions. Regularization is selected by mean training-pool CV accuracy, with scaling fitted within folds. The CNN architecture study compares one, two, and three convolutional blocks. Adam training uses 50 epochs; the architecture comparison fixes learning rate 0.001 and batch size 32, followed by a learning-rate and batch-size search. An optional LBP scalar is added to test whether it complements the learned representation.
+
+
+\subsection{Experimental results}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Task A logistic regression representations and reported cross-validation accuracy.}
+\label{tab:transfer1}
+\begin{tabularx}{\textwidth}{*{4}{>{\raggedright\arraybackslash}X}}
+\toprule
+\textbf{Logistic regression inputs} & \textbf{Features} & \textbf{Selected C} & \textbf{Mean CV accuracy} \\
+\midrule
+Mean blue intensity & 1 & 0.0001 & 78.13\% \\
+LBP code 9 share & 1 & 30 & 93.13\% \\
+Blue + LBP & 2 & 0.0001 & 92.81\% \\
+Log joint RGB histogram & 64 & 1 & 97.19\% \\
+Log RGB histogram + full LBP histogram & 74 & 0.3 & 99.06\% \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+With Adam, learning rate 0.001, batch size 32, and 50 epochs fixed, one-, two-, and three-layer architectures achieve 91.25\%, 94.06\%, and 96.56\% mean CV accuracy. We select three layers, using 8, 16, and 64 channels.
+
+We then compare learning rates 0.0001 and 0.001 with batch sizes 32, 16, and 8. The best RGB configuration uses learning rate 0.001, batch size 8, and 50 epochs, achieving 97.19\% mean CV accuracy.
+
+Adding LBP code 9 share gives the same mean CV accuracy of 97.19\%, so we retain RGB alone for the CNN for simplicity.
+
+Logistic regression with the log RGB histogram and full LBP histogram achieves the highest mean CV accuracy at 99.06\%, compared with 97.19\% for both the RGB CNN and logistic regression with the log RGB histogram alone. We therefore select the 74-feature logistic model with C=0.3.
+
+The selected logistic model has mean training accuracy of 100\%, a training-CV gap of 0.94 percentage points, and fold standard deviation of 0.86 percentage points. After refitting on the 80\% training set, it achieves 100\% accuracy on the 80-tile held-out validation set. The best RGB CNN has mean training accuracy of 98.05\%, a training-CV gap of 0.86 percentage points, and fold standard deviation of 2.04 percentage points.
+
+
+\subsection{Discussion}
+
+For Task A, the log RGB histogram outperforms the simpler blue and LBP summaries. Adding the full LBP histogram further increases mean CV accuracy from 97.19\% to 99.06\%, suggesting that color and texture provide complementary information. The RGB CNN also reaches 97.19\%, showing that learned image representations are competitive, although they do not exceed the best engineered representation in this comparison.
+
+The results suggest that color and texture are complementary for these two events, and that a standardized linear classifier can compete with the tested CNNs when the representation is informative. The small training-CV gaps are descriptive and do not establish event-level generalization. The apparent advantage of the selected representation also reflects selection using the same CV folds.
+
+
+\section{Task B: Building Damage Assessment}
+
+
+\subsection{Problem formulation}
+
+We use the four categories of the xBD Joint Damage Scale described by Gupta et al. \cite[Section~4]{gupta2019xbd}. The course metadata confirms the following correspondence between integer labels and damage categories:
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Damage categories and Hurricane Matthew tile counts.}
+\label{tab:transfer2}
+\begin{tabularx}{\linewidth}{*{3}{>{\raggedright\arraybackslash}X}}
+\toprule
+\textbf{Label} & \textbf{Damage category} & \textbf{Hurricane Matthew tiles} \\
+\midrule
+0 & No damage & 31 \\
+1 & Minor damage & 70 \\
+2 & Major damage & 6 \\
+3 & Destroyed & 93 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+xBD annotates damage at individual building polygons. Our course dataset instead supplies one label per tile, recorded by majority\_subtype and majority\_label. We predict these provided tile-level labels rather than localizing buildings or classifying each building separately. The ordered category names express severity, but the current logistic model uses a multiclass loss rather than an ordinal loss.
+
+Task B predicts damage levels 0--3 from 200 Hurricane Matthew tiles. Class counts are 31, 70, 6, and 93, respectively. We retain every tile. With seed 42, the stratified 80/20 split gives 160 training-pool tiles (25, 56, 5, 74 per class) and 40 held-out tiles (6, 14, 1, 19). The same five stratified folds within the training pool are reused across comparisons; each fold fits 128 tiles and validates on 32.
+
+The objective is multiclass tile-level damage prediction, with weighted F1 as the primary metric. Because weighted F1 averages class F1 using true-class support, it can conceal poor performance on infrequent damage levels. We therefore interpret it together with class-specific precision, recall, F1, support, and confusion counts. The damage levels are ordered, but the fitted classifier treats them as multiclass categories rather than using an ordinal loss.
+
+
+\subsection{Exploratory data analysis}
+
+Figure~\ref{fig:imbalance-blackout} restores the milestone class-distribution and blackout illustration.
+
+\begin{figure*}[tbp]
+\centering
+\includegraphics[width=0.88\textwidth]{figures/paper_02_imbalance_blackout.pdf}
+\caption{Milestone EDA: Hurricane Matthew class counts and an example blacked-out region. The illustrative tile is from Midwest flooding, not Hurricane Matthew. The six major-damage examples motivate stratification and explicit per-class evaluation.}
+\label{fig:imbalance-blackout}
+\end{figure*}
+
+
+
+Task B's color distributions overlap across damage levels, motivating a combination of color, edge, and texture information. The EDA compares Hurricane Matthew levels 1 and 3 using RGB, Sobel, Gabor, and LBP summaries, and examines blacked-out regions. Class counts are strongly imbalanced: levels 0--3 contain 31, 70, 6, and 93 tiles. Only five level-2 examples enter the training pool and one enters the holdout. This motivates stratification, per-class analysis, and explicit class-weighting experiments rather than relying only on an overall score.
+
+Whole-tile means also discard variation within an image. This motivates adding RGB standard deviations: two tiles can have similar average colors but different within-tile variability. This is a hypothesis tested through the controlled six-versus-nine-feature comparison, not an assumption that greater variability necessarily indicates damage.
+
+
+\subsection{Methodology and model architecture}
+
+We normalize RGB intensities to [0, 1], mask exact-black pixels, and resize to 32 \(\times\) 32 using valid-pixel weights to avoid darkening visible content. RGB summaries use valid pixels only. Sobel and LBP summaries exclude 3 \(\times\) 3 neighborhoods touching background; Gabor summaries require the entire filter footprint to be valid. Empty valid neighborhoods contribute zero. Thus images are retained while invalid regions are excluded from feature calculations.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Six-feature baseline for Task B.}
+\label{tab:transfer3}
+\begin{tabularx}{\linewidth}{*{3}{>{\raggedright\arraybackslash}X}}
+\toprule
+\textbf{Group} & \textbf{Six-feature representation} & \textbf{Count} \\
+\midrule
+Color & Mean normalized red, green, and blue intensity & 3 \\
+Structure & Mean Sobel edge strength & 1 \\
+Texture & Mean absolute Gabor response pooled over eight filters: four orientations \(\times\) two frequencies & 1 \\
+Texture & Mean uniform LBP code (eight neighbors, radius 1, codes 0--9) & 1 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+These are whole-tile summaries. Sobel measures edge strength, not the location of buildings or damage, and mean LBP is a coarse numerical summary of pattern codes. We use StandardScaler followed by multiclass L2 logistic regression (lbfgs, max\_iter=2000, random\_state=42). Scaling is fitted separately on each training fold. Weighted F1 is the primary selection metric; accuracy, per-class precision/recall/F1, support, predicted counts, confusion matrices, and training-validation gaps provide complementary evidence.
+
+The initial six-feature pipeline searches \(\lambda\)=\{0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100\}, using C=1/\(\lambda\) and no class weighting. The feature-group study compares all seven nonempty combinations of color, structure, and texture at the baseline's selected regularization; subsets are not independently retuned.
+
+We next search C = \{1, 2, 3, 3.3333, 5, 7, 10, 20\} jointly with class-weight strength \(\alpha\) = \{0, 0.5, 1\}. For each training fold, \(w_c = [N/(4n_c)]^{\alpha}\), where N is its training size and n\_c is its count for class c. \(\alpha\)=0 is no weighting, \(\alpha\)=0.5 is intermediate weighting, and \(\alpha\)=1 is balanced weighting. The 24 configurations use identical folds; validation labels never determine weights.
+
+Whole-image means can conceal variation within a tile. We therefore add the population standard deviation of each normalized RGB channel, calculated over the same valid resized pixels used for the means. The nine-feature representation retains all original six features, including mean LBP. The only additions are std\_red, std\_green, and std\_blue; no images, preprocessing rules, splits, or folds change.
+
+First, compare six and nine features at fixed C=3 with no weighting to isolate the feature change. Then tune each representation using the same 24-configuration C/\(\alpha\) grid. The table reports sample standard deviations across five folds (ddof=1); these differ from GridSearchCV's population standard deviation and are not confidence intervals.
+
+The same 24-configuration search budget is applied separately to six and nine features. Fixed C=3 with no weighting isolates the feature expansion; the tuned comparison assesses performance under equal search budgets. We use the same folds throughout. Detailed fold scores, per-class results, and confusion matrices are retained in the notebook's result objects, while compact tables summarize the experiments.
+
+
+\subsection{Experimental results}
+
+Initial regularization and feature combinations. The original \(\lambda\) search selects \(\lambda\)=0.3 (C\(\approx\)3.3333), with CV weighted F1 0.6089 and held-out weighted F1 0.6031. Figure~\ref{fig:feature-groups} shows the feature-group results at this fixed regularization:
+
+
+\begin{figure*}[tbp]
+\centering
+\includegraphics[width=0.87\textwidth]{figures/paper_05_feature_groups.pdf}
+\caption{Task B feature combinations at fixed C$\approx$3.3333 with no class weighting. All configurations use the same five training folds. Error bars are sample standard deviations across folds, not confidence intervals. All groups denotes the original six-feature representation.}
+\label{fig:feature-groups}
+\end{figure*}
+
+
+
+Combining all groups improves CV weighted F1 by 0.0781 over color alone. Color plus texture also exceeds color alone, supporting complementary information in these representations. This addresses the feature-combination research question, but does not establish that every feature is useful at every regularization setting or that differences generalize to new disaster events.
+
+Finer regularization and class weighting. The following table gives the best training-CV configuration for each weighting strength; C may differ across rows.
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Best six-feature CV configuration for each class-weight strength.}
+\label{tab:transfer5}
+\begin{tabularx}{\textwidth}{*{4}{>{\raggedright\arraybackslash}X}}
+\toprule
+\textbf{Weighting strength} & \textbf{Best C} & \textbf{CV weighted F1} & \textbf{CV accuracy} \\
+\midrule
+None (\(\alpha\)=0) & 3 (ties: 3.3333, 5, 7) & 0.6089 & 0.6500 \\
+Intermediate (\(\alpha\)=0.5) & 2 & 0.5799 & 0.6063 \\
+Balanced (\(\alpha\)=1) & 2 & 0.4433 & 0.4188 \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+The finer search does not improve the six-feature best CV score. To isolate weighting from tuning, the earlier fixed-C comparison uses C\(\approx\)3.3333: balanced weighting reduces CV weighted F1 from 0.6089 to 0.4144, with decreases in all five folds. Held-out weighted F1 falls from 0.6031 to 0.5105. These results concern weighted F1, not whether weighting has any benefit for minority-class identification.
+
+Six versus nine features. Figure~\ref{fig:six-nine} visualizes the matched F1 comparison, and the table reports the corresponding accuracy and settings. Adding RGB standard deviations gives the following matched results:
+
+
+\begin{figure*}[tbp]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/paper_03_six_vs_nine.pdf}
+\caption{Six versus nine features, with no class weighting. Left: mean five-fold CV weighted F1; error bars are fold sample standard deviations, not confidence intervals. Right: retrospective 40-tile held-out weighted F1, without uncertainty bars. C=2 is the nine-feature CV winner; C=3 is the selected submission configuration. At fixed C=3, nine features improve F1 in four of five folds.}
+\label{fig:six-nine}
+\end{figure*}
+
+
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Task B six-versus-nine-feature comparison; SD is the sample standard deviation across folds.}
+\label{tab:transfer6}
+\begin{tabularx}{\textwidth}{*{5}{>{\raggedright\arraybackslash}X}}
+\toprule
+\textbf{Representation / settings} & \textbf{CV weighted F1 \(\pm\) SD} & \textbf{CV accuracy} & \textbf{Holdout weighted F1} & \textbf{Holdout accuracy} \\
+\midrule
+6 features; C=3, no weighting & 0.6089 \(\pm\) 0.1269 & 0.6500 & 0.6031 & 0.6500 \\
+9 features; C=3, no weighting & 0.6577 \(\pm\) 0.0826 & 0.7000 & 0.6256 & 0.6750 \\
+9 features; CV-selected C=2, no weighting & 0.6642 \(\pm\) 0.0729 & 0.7063 & 0.6078 & 0.6750 \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+At fixed C=3, the added RGB variability features increase mean CV weighted F1 by 0.0488 and CV accuracy by 0.0500. Paired fold F1 changes are -0.0133, +0.0063, +0.0952, +0.0923, and +0.0637: four of five favor nine features. The mean paired change is 0.0488 with sample SD 0.0498. Held-out weighted F1 increases by 0.0226 and accuracy by 0.0250 (one additional correct prediction among 40 tiles). These descriptive results support useful additional information in RGB variation; they are not a significance test.
+
+Independent tuning selects C=2 and no weighting for nine features, achieving the highest mean CV weighted F1 among the retained Task B configurations (0.6642 versus 0.6089 for six features). Its held-out gain is smaller, at 0.6078 versus 0.6031. The fixed C=3 model has the higher observed held-out F1 (0.6256), so the ranking is not identical across assessments. It would be misleading to call C=3 the CV winner or the holdout an untouched test set.
+
+Figure~\ref{fig:class-recall} compares pooled out-of-fold recall to show the class-weighting tradeoff and remaining minority-class weakness.
+
+
+\begin{figure*}[tbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/paper_04_per_class_recall.pdf}
+\caption{Pooled out-of-fold recall on the same 160 training-pool tiles. Support appears under each class. The six-feature unweighted and balanced models both use C$\approx$3.3333; the nine-feature unweighted model uses C=3. Balancing identifies one of five major-damage tiles but reduces recall on frequent classes. The nine-feature model still identifies none of the five major-damage tiles.}
+\label{fig:class-recall}
+\end{figure*}
+
+Per-class held-out performance. The next table describes nine features at C=3, the requested submission configuration. Confusion counts list predictions for classes 0, 1, 2, and 3 in that order.
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Retrospective held-out per-class results for nine features at C=3; confusion counts list predictions for classes 0, 1, 2, and 3.}
+\label{tab:transfer7}
+\begin{tabularx}{\textwidth}{*{6}{>{\raggedright\arraybackslash}X}}
+\toprule
+\textbf{Class} & \textbf{Support} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Confusion counts} \\
+\midrule
+0 & 6 & 0.0000 & 0.0000 & 0.0000 & [0, 4, 0, 2] \\
+1 & 14 & 0.6667 & 0.5714 & 0.6154 & [2, 8, 1, 3] \\
+2 & 1 & 0.0000 & 0.0000 & 0.0000 & [0, 0, 0, 1] \\
+3 & 19 & 0.7600 & 1.0000 & 0.8636 & [0, 0, 0, 19] \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+The overall improvement is concentrated in classes 1 and 3. At fixed C=3, pooled out-of-fold F1 for class 1 increases from 0.6435 to 0.6847 and for class 3 from 0.7590 to 0.8263. Class-0 pooled F1 rises only from 0.2424 to 0.2703; class 2 remains at zero. On the holdout, neither class 0 nor class 2 is correctly identified. Higher weighted F1 therefore does not imply reliable performance for every damage level. Only six class-2 tiles exist, with five in the training pool and one in the holdout, making conclusions for this class highly unstable.
+
+
+\subsection{Discussion}
+
+Pooled out-of-fold results show the tradeoff. Class-0 recall rises from 0.1600 to 0.4800 and F1 from 0.2424 to 0.3478. Class-2 recall rises from 0 to 0.2000, but precision is only 0.0323: one of 31 predictions of class 2 is correct. Class-3 recall falls from 0.8514 to 0.4595 and class-1 recall from 0.6607 to 0.2857. Thus weighting increases minority sensitivity while introducing many false positives and reducing performance on more frequent classes. It does not solve the imbalance problem under the weighted-F1 objective.
+
+The mean training weighted F1 and train-CV gap are 0.6174 and 0.0085 for the six-feature C=3 model, versus 0.7100 and 0.0523 for nine features at C=3. The nine-feature C=2 model has a gap of 0.0426. Added features improve fit but also increase the gap; these values alone neither prove nor rule out overfitting. Misclassifying damage can misdirect assessment resources. Although no held-out class-3 tile is underestimated at C=3, the small retrospective sample does not establish deployment safety.
+
+For the requested submission, we retain the nine-feature C=3, class\_weight=None configuration. This is a user-selected configuration after reviewing retrospective validation results, not the configuration chosen solely by maximum CV weighted F1. We refit its scaler and logistic regression on all 200 labeled Hurricane Matthew images, predict the 66 unlabeled test images in archive order, and save test\_images\_hurricane-matthew\_predictions.csv with one column named pred and no index. Test labels are unavailable, so these predictions do not provide a measured test F1.
+
+Repeated experimentation used the same CV folds and previously inspected holdout; best scores may therefore be optimistic. Feature expansion and class weighting offer evidence for the research questions, but improvements should be confirmed with new labeled data or an independent evaluation. The nine-feature result is the strongest retained CV representation, not proof that nine features are universally optimal.
+
+The strongest evidence for the representation change is the fixed-setting comparison: only the three RGB standard deviations change, with improved F1 in four of five folds. The nine-feature CV winner uses C=2, whereas the C=3 configuration has the higher observed held-out F1. We report both instead of presenting retrospective held-out selection as an independent validation result. The nine-feature models improve overall weighted F1 but do not resolve the rare damage classes.
+
+Label-quality check: 14 Hurricane Matthew tiles have n\_buildings=0 in the supplied metadata, yet their provided majority\_label is 3 (destroyed). We retain the course labels for comparability and do not relabel these tiles. Their label may reflect a dataset convention rather than observed destroyed buildings; without further annotation information, the cause cannot be determined. These cases limit interpretation of the tile-level target.
+
+
+\section{Overall Discussion}
+
+Across both tasks, feature representation matters as much as classifier complexity. Task A's richer color and texture representation supports high accuracy for two balanced event classes. Task B remains more difficult because damage appearances overlap and minority-class evidence is scarce. Mean color alone is insufficient; combining feature groups and then adding color variability improves weighted F1, but greater overall performance does not imply balanced class performance.
+
+The experiments distinguish representation changes from hyperparameter changes. Fixed-setting comparisons isolate added information, while equal-budget tuning checks whether the result persists after optimization. Class weighting illustrates a different tradeoff: improved minority sensitivity can be outweighed by false positives and losses on frequent classes. Weighted F1 and per-class metrics therefore answer different parts of the research questions.
+
+Task A uses images from only two events: Midwest flooding and Southern California fire. The models may learn regional differences in color and terrain alongside disaster-related features, so strong performance on these images does not establish performance on events in other locations. Selecting configurations using the same CV folds may also make the best CV scores optimistic.
+
+Task B remains limited by six class-2 examples, overlapping tile-level appearance, and possible ambiguity in damage labels. Weighted F1 emphasizes frequent classes and can obscure failure on minority classes. Resizing to 32 \(\times\) 32 removes structural detail; exact-black masking can also exclude genuinely black content. Repeated reuse of the same folds and holdout makes the comparisons retrospective. More labeled minority examples and independent-event evaluation are needed before drawing operational conclusions.
+
+Further limitations include loss of spatial detail during resizing, background-mask choices, and the use of whole-tile labels and summaries. Repeated reuse of CV folds and the holdout can make selected scores optimistic. Fold standard deviations describe variation within this dataset and are not confidence intervals for deployment performance.
+
+For Task A, we will explore L1 regularization and other feature-selection methods to reduce the number of logistic regression inputs while maintaining classification accuracy. This will help assess whether a smaller, more interpretable feature set can achieve comparable performance.
+
+For Task B, we have verified the selected regularization, compared class weighting, expanded the representation from six to nine features, and examined per-class errors and confusion matrices. Future work should prioritize independent validation and additional minority-class labels, then investigate spatial detail or other decision boundaries if justified. A controlled comparison of alternative preprocessing policies remains unperformed.
+
+
+\section{Conclusion}
+
+The reported experiments support interpretable engineered features for post-disaster image classification, while showing that success depends on the prediction task and representation. Task A's color-plus-LBP logistic model reaches 99.06\% mean CV accuracy in the reported comparison. For Task B, expanding six summary features with three RGB standard deviations increases fixed-C CV weighted F1 from 0.6089 to 0.6577, and tuning reaches 0.6642. Moderate or balanced class weighting does not improve the six-feature weighted-F1 objective, although it changes minority recall. The selected nine-feature C=3 submission model reaches retrospective held-out weighted F1 0.6256. These findings motivate compact representation design and transparent class-level evaluation, with independent validation and more minority-class data needed before broader claims.
+
+
+\renewcommand{\refname}{8. References}
+\bibliographystyle{ieeenat_fullname}
+\bibliography{main}
+\end{document}
